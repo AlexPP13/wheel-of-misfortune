@@ -81,6 +81,26 @@ export class CarnivalAudio {
     await new Promise((resolve) => window.setTimeout(resolve, duration * 1000))
   }
 
+  async playBark() {
+    const context = this.ensureContext()
+    if (!context) return
+
+    if (context.state === 'suspended') {
+      await context.resume()
+    }
+
+    if (context.state !== 'running') return
+
+    // Two short yaps: a raspy noise burst over a falling pitch.
+    const startTime = context.currentTime + 0.02
+    this.playNoise(startTime, 0.095, 1400, 0.35)
+    this.playTone(startTime, 330, 0.13, 'sawtooth', 0.27, 180)
+
+    const secondYap = startTime + 0.18
+    this.playNoise(secondYap, 0.11, 1100, 0.28)
+    this.playTone(secondYap, 285, 0.16, 'sawtooth', 0.23, 140)
+  }
+
   async dispose() {
     this.stopLoop()
     this.disposed = true

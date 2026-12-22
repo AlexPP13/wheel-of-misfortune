@@ -72,6 +72,13 @@ function App() {
     setConfettiBurstKey((currentBurstKey) => (currentBurstKey === completedBurstKey ? 0 : currentBurstKey))
   }, [])
 
+  const playKonamiBark = useCallback(() => {
+    carnivalAudioRef.current ??= new CarnivalAudio()
+    void carnivalAudioRef.current.playBark().catch(() => {
+      // The dog still appears if audio playback is unavailable.
+    })
+  }, [])
+
   const previewResultSound = async (sound: ResultSound) => {
     if (!carnivalAudioRef.current) {
       carnivalAudioRef.current = new CarnivalAudio()
@@ -709,7 +716,7 @@ function App() {
   }
 
   return (
-    <AppShell>
+    <AppShell onKonamiCode={playKonamiBark}>
       <NavigationTabs
         activeView={activeView}
         items={viewItems}
