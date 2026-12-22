@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import type { Assignment, Chore, ChoreHistoryStats, HistoryStats, User } from '../types/app'
+import type { Assignment, Chore, ChoreHistoryStats, DatedAssignment, HistoryStats, User } from '../types/app'
 import {
   STORAGE_KEY,
   chooseFairestAssignments,
@@ -19,6 +19,9 @@ const chores: Chore[] = [
   { id: 'chore-1', name: 'Dishes', disabled: false },
   { id: 'chore-2', name: 'Trash', disabled: false },
 ]
+
+const DAY_MS = 24 * 60 * 60 * 1000
+const now = Date.UTC(2026, 11, 22)
 
 function storeState(state: unknown) {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
@@ -59,6 +62,7 @@ describe('getStoredState', () => {
       users: [users[0]],
       chores: [chores[0]],
       assignments: [],
+      assignmentHistory: [],
       historyCounts: { 'user-1': 0 },
       choreHistoryCounts: { 'chore-1': { 'user-1': 0 } },
       battleUserIdsThisRound: [],
@@ -158,6 +162,29 @@ describe('getStoredState', () => {
     expect(getStoredState().historyCounts).toEqual({ 'user-1': 3, 'user-2': 0 })
   })
 
+  it('keeps dated workload in the rolling window without inventing dates for older assignments', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(now)
+    const assignment = { userId: 'user-1', choreId: 'chore-1' }
+    const recent = { ...assignment, assignedAt: now - DAY_MS }
+    storeState({
+      users,
+      chores,
+      assignments: [assignment],
+      assignmentHistory: [
+        recent,
+        { ...assignment, assignedAt: now - 31 * DAY_MS },
+        { ...recent, userId: 'missing-user' },
+        { ...assignment, assignedAt: 'yesterday' },
+        null,
+      ],
+    })
+
+    expect(getStoredState()).toMatchObject({
+      assignments: [assignment],
+      assignmentHistory: [recent],
+    })
+  })
+
   it('rebuilds choreHistoryCounts only for sanitized chores and users', () => {
     storeState({
       users,
@@ -182,17 +209,17 @@ describe('chooseFairestAssignments', () => {
   })
 
   it('returns [] when chores is empty', () => {
-    expect(chooseFairestAssignments([], users, {}, {})).toEqual([])
+    expect(chooseFairestAssignments([], users, [])).toEqual([])
   })
 
   it('throws when users is empty', () => {
-    expect(() => chooseFairestAssignments(chores, [], {}, {})).toThrow('Cannot choose from an empty user list')
+    expect(() => chooseFairestAssignments(chores, [], [])).toThrow('Cannot choose from an empty user list')
   })
 
   it('assigns every provided chore exactly once', () => {
     vi.spyOn(Math, 'random').mockReturnValue(0)
 
-    const assignments = chooseFairestAssignments(chores, users, {}, {})
+    const assignments = chooseFairestAssignments(chores, users, [])
 
     expect(assignments).toHaveLength(chores.length)
     expect(new Set(assignments.map((assignment) => assignment.choreId))).toEqual(new Set(chores.map((chore) => chore.id)))
@@ -208,8 +235,7 @@ describe('chooseFairestAssignments', () => {
         { id: 'chore-4', name: 'Vacuum', disabled: false },
       ],
       users,
-      {},
-      {},
+      [{ userId: 'user-2', choreId: 'chore-1', assignedAt: Date.now() }],
     )
 
     expect(assignmentCounts(assignments)).toEqual({ 'user-1': 2, 'user-2': 2 })
@@ -221,8 +247,7 @@ describe('chooseFairestAssignments', () => {
     const assignments = chooseFairestAssignments(
       [chores[1]],
       users,
-      {},
-      {},
+      [{ userId: 'user-2', choreId: 'chore-2', assignedAt: Date.now() }],
       [{ userId: 'user-1', choreId: 'chore-1' }],
       chores,
     )
@@ -230,29 +255,62 @@ describe('chooseFairestAssignments', () => {
     expect(assignments).toEqual([{ userId: 'user-2', choreId: 'chore-2' }])
   })
 
-  it('prefers lower overall burden when the scenario is deterministic', () => {
+  it('gives the recent recipient a break even when they have less monthly workload', () => {
     vi.spyOn(Math, 'random').mockReturnValue(0)
-    const counts: HistoryStats = { 'user-1': 5, 'user-2': 0 }
+    const history: DatedAssignment[] = [
+      { userId: 'user-1', choreId: 'chore-1', assignedAt: now - DAY_MS },
+      { userId: 'user-2', choreId: 'chore-1', assignedAt: now - 8 * DAY_MS },
+      { userId: 'user-2', choreId: 'chore-2', assignedAt: now - 9 * DAY_MS },
+    ]
 
-    expect(chooseFairestAssignments([chores[0]], users, counts, {})).toEqual([
+    expect(chooseFairestAssignments([chores[0]], users, history, [], chores, now)).toEqual([
       { userId: 'user-2', choreId: 'chore-1' },
     ])
   })
 
-  it('penalizes repeated chore-specific burden when the scenario is deterministic', () => {
-    vi.spyOn(Math, 'random').mockReturnValue(0)
-    const choreHistoryCounts: ChoreHistoryStats = {
-      'chore-1': { 'user-1': 3, 'user-2': 0 },
-    }
+  it('weighs a task yesterday more than one earlier in the week', () => {
+    const history = [
+      { userId: 'user-1', choreId: 'chore-1', assignedAt: now - DAY_MS },
+      { userId: 'user-2', choreId: 'chore-1', assignedAt: now - 5 * DAY_MS },
+    ]
 
-    expect(chooseFairestAssignments([chores[0]], users, {}, choreHistoryCounts)).toEqual([
+    expect(chooseFairestAssignments([chores[0]], users, history, [], chores, now)).toEqual([
       { userId: 'user-2', choreId: 'chore-1' },
     ])
+  })
+
+  it('uses chore-specific history, then monthly workload, when recent workloads tie', () => {
+    const history = [
+      { userId: 'user-1', choreId: 'chore-2', assignedAt: now - 8 * DAY_MS },
+      { userId: 'user-1', choreId: 'chore-2', assignedAt: now - 9 * DAY_MS },
+      { userId: 'user-2', choreId: 'chore-1', assignedAt: now - 8 * DAY_MS },
+      { userId: 'user-2', choreId: 'chore-1', assignedAt: now - 31 * DAY_MS },
+      { userId: 'user-2', choreId: 'chore-1', assignedAt: now - 32 * DAY_MS },
+    ]
+
+    expect(chooseFairestAssignments([chores[0]], users, history, [], chores, now)).toEqual([
+      { userId: 'user-1', choreId: 'chore-1' },
+    ])
+    const newChore = { id: 'chore-3', name: 'Laundry', disabled: false }
+    expect(chooseFairestAssignments([newChore], users, history, [], [newChore], now)).toEqual([
+      { userId: 'user-2', choreId: 'chore-3' },
+    ])
+  })
+
+  it('gives the extra task to the user who did not get a recent assignment', () => {
+    const history = [{ userId: 'user-1', choreId: 'chore-1', assignedAt: now - DAY_MS }]
+    const roundChores = [...chores, { id: 'chore-3', name: 'Laundry', disabled: false }]
+
+    const assignments = chooseFairestAssignments(roundChores, users, history, [], roundChores, now)
+
+    expect(assignmentCounts(assignments)).toEqual({ 'user-1': 1, 'user-2': 2 })
   })
 })
 
 describe('transferAssignmentOwner', () => {
-  const assignments: Assignment[] = [{ choreId: 'chore-1', userId: 'user-1' }]
+  const previousAssignment = { choreId: 'chore-1', userId: 'user-1', assignedAt: now - DAY_MS }
+  const assignments = [previousAssignment]
+  const assignmentHistory = [previousAssignment]
   const historyCounts: HistoryStats = { 'user-1': 1, 'user-2': 0 }
   const choreHistoryCounts: ChoreHistoryStats = { 'chore-1': { 'user-1': 1, 'user-2': 0 } }
 
@@ -262,12 +320,15 @@ describe('transferAssignmentOwner', () => {
       fromUserId: 'user-1',
       toUserId: 'user-2',
       assignments,
+      assignmentHistory,
       historyCounts,
       choreHistoryCounts,
-    })
+    }, now)
 
+    const transferredAssignment = { choreId: 'chore-1', userId: 'user-2', assignedAt: now }
     expect(result).toEqual({
-      assignments: [{ choreId: 'chore-1', userId: 'user-2' }],
+      assignments: [transferredAssignment],
+      assignmentHistory: [transferredAssignment],
       historyCounts: { 'user-1': 0, 'user-2': 1 },
       choreHistoryCounts: { 'chore-1': { 'user-1': 0, 'user-2': 1 } },
     })
@@ -279,6 +340,7 @@ describe('transferAssignmentOwner', () => {
       fromUserId: 'user-1',
       toUserId: 'user-2',
       assignments,
+      assignmentHistory,
       historyCounts: { 'user-1': 0, 'user-2': 0 },
       choreHistoryCounts: { 'chore-1': { 'user-1': 0, 'user-2': 0 } },
     })
@@ -294,6 +356,7 @@ describe('transferAssignmentOwner', () => {
         fromUserId: 'user-1',
         toUserId: 'user-2',
         assignments,
+        assignmentHistory,
         historyCounts,
         choreHistoryCounts,
       }),
@@ -304,6 +367,7 @@ describe('transferAssignmentOwner', () => {
         fromUserId: 'user-2',
         toUserId: 'user-1',
         assignments,
+        assignmentHistory,
         historyCounts,
         choreHistoryCounts,
       }),
@@ -317,6 +381,7 @@ describe('transferAssignmentOwner', () => {
         fromUserId: 'user-1',
         toUserId: 'user-1',
         assignments,
+        assignmentHistory,
         historyCounts,
         choreHistoryCounts,
       }),

@@ -13,7 +13,10 @@ export type Chore = {
 export type Assignment = {
   choreId: string
   userId: string
+  assignedAt?: number
 }
+
+export type DatedAssignment = Assignment & { assignedAt: number }
 
 export type HistoryStats = Record<string, number>
 
@@ -37,6 +40,7 @@ export type PersistedState = {
   users: User[]
   chores: Chore[]
   assignments: Assignment[]
+  assignmentHistory: DatedAssignment[]
   historyCounts: HistoryStats
   choreHistoryCounts: ChoreHistoryStats
   battleUserIdsThisRound: string[]

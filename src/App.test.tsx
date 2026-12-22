@@ -1,9 +1,10 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import App from './App'
-import { STORAGE_KEY } from './lib/app-state'
+import { getStoredState, STORAGE_KEY } from './lib/app-state'
+import { CarnivalAudio } from './lib/carnivalAudio'
 
 function storePopulatedState() {
   localStorage.setItem(
@@ -66,5 +67,47 @@ describe('App complete reset confirmation', () => {
     await waitFor(() => {
       expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}').resultSoundPreference).toBe('jackpot-fanfare')
     })
+  })
+})
+
+describe('App assignment recency', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+    localStorage.clear()
+  })
+
+  it('uses the previous round after a reload and records the next recipient', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(CarnivalAudio.prototype, 'start').mockResolvedValue(undefined)
+    vi.spyOn(CarnivalAudio.prototype, 'playBell').mockResolvedValue(undefined)
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+    const now = new Date('2026-12-22T12:00:00Z')
+    vi.setSystemTime(now)
+    const previousAssignment = { userId: 'user-1', choreId: 'chore-1', assignedAt: now.getTime() - 3_600_000 }
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      users: [
+        { id: 'user-1', name: 'Ada', disabled: false },
+        { id: 'user-2', name: 'Grace', disabled: false },
+      ],
+      chores: [{ id: 'chore-1', name: 'Dishes', disabled: false }],
+      assignments: [previousAssignment],
+      assignmentHistory: [previousAssignment],
+      historyCounts: { 'user-1': 1, 'user-2': 10 },
+    }))
+
+    render(<App />)
+    fireEvent.click(screen.getByRole('button', { name: /Play/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Reset round' }))
+    expect(getStoredState().assignmentHistory).toEqual([previousAssignment])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Spin wheel' }))
+    await act(() => vi.advanceTimersByTimeAsync(6_000))
+
+    const { assignments, assignmentHistory } = getStoredState()
+    expect(assignments).toEqual([
+      { userId: 'user-2', choreId: 'chore-1', assignedAt: expect.any(Number) },
+    ])
+    expect(assignmentHistory).toEqual([previousAssignment, ...assignments])
   })
 })

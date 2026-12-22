@@ -14,6 +14,7 @@ import {
   chooseFairestAssignments,
   createDefaultState,
   getStoredState,
+  recordAssignment,
   resolveHistoryBattle,
   type HistoryBattleResult,
   type HistoryWager,
@@ -25,6 +26,7 @@ import type {
   Assignment,
   Chore,
   ChoreHistoryStats,
+  DatedAssignment,
   HistoryStats,
   PersistedState,
   ResultSoundPreference,
@@ -47,6 +49,7 @@ function App() {
   const [users, setUsers] = useState<User[]>(initialState.users)
   const [chores, setChores] = useState<Chore[]>(initialState.chores)
   const [assignments, setAssignments] = useState<Assignment[]>(initialState.assignments)
+  const [assignmentHistory, setAssignmentHistory] = useState<DatedAssignment[]>(initialState.assignmentHistory)
   const [historyCounts, setHistoryCounts] = useState<HistoryStats>(initialState.historyCounts)
   const [choreHistoryCounts, setChoreHistoryCounts] = useState<ChoreHistoryStats>(initialState.choreHistoryCounts)
   const [resultSoundPreference, setResultSoundPreference] = useState<ResultSoundPreference>(initialState.resultSoundPreference)
@@ -108,13 +111,14 @@ function App() {
         users,
         chores,
         assignments,
-          historyCounts: sanitizedCounts,
-          choreHistoryCounts: sanitizedChoreHistoryCounts,
-          battleUserIdsThisRound,
-          resultSoundPreference,
+        assignmentHistory,
+        historyCounts: sanitizedCounts,
+        choreHistoryCounts: sanitizedChoreHistoryCounts,
+        battleUserIdsThisRound,
+        resultSoundPreference,
       }),
     )
-  }, [users, chores, assignments, historyCounts, choreHistoryCounts, battleUserIdsThisRound, resultSoundPreference])
+  }, [users, chores, assignments, assignmentHistory, historyCounts, choreHistoryCounts, battleUserIdsThisRound, resultSoundPreference])
 
   useEffect(() => {
     return () => {
@@ -216,6 +220,7 @@ function App() {
 
     setUsers((current) => current.filter((user) => user.id !== userId))
     setAssignments((current) => current.filter((assignment) => assignment.userId !== userId))
+    setAssignmentHistory((current) => current.filter((assignment) => assignment.userId !== userId))
     setHistoryCounts((current) => {
       const next = { ...current }
       delete next[userId]
@@ -305,12 +310,11 @@ function App() {
     const roundAssignments = chooseFairestAssignments(
       remainingChores,
       enabledUsers,
-      nextCounts,
-      nextChoreCounts,
+      assignmentHistory,
       assignments,
       enabledChores,
     )
-    const producedAssignments: Assignment[] = []
+    let producedAssignment = false
 
     try {
       for (const chore of remainingChores) {
@@ -335,7 +339,8 @@ function App() {
         setIsReelSpinning(false)
         carnivalAudioRef.current?.stop()
 
-        producedAssignments.push(nextAssignment)
+        const datedAssignment = { ...nextAssignment, assignedAt: Date.now() }
+        producedAssignment = true
         nextCounts = {
           ...nextCounts,
           [chosenUser.id]: (nextCounts[chosenUser.id] ?? 0) + 1,
@@ -348,7 +353,8 @@ function App() {
           },
         }
 
-        setAssignments((current) => [...current, nextAssignment])
+        setAssignments((current) => [...current, datedAssignment])
+        setAssignmentHistory((current) => recordAssignment(current, datedAssignment))
         setHistoryCounts(nextCounts)
         setChoreHistoryCounts(nextChoreCounts)
         // Start the jackpot chime just before this state update so the sound and
@@ -368,7 +374,7 @@ function App() {
       setIsSpinning(false)
       setIsReelSpinning(false)
       setMessage(
-        producedAssignments.length > 0
+        producedAssignment
           ? '👑 The wheel has spoken. Every chore has found its doomed star.'
           : 'Nothing left to assign this round.',
       )
@@ -406,6 +412,7 @@ function App() {
     setUsers(freshState.users)
     setChores(freshState.chores)
     setAssignments(freshState.assignments)
+    setAssignmentHistory(freshState.assignmentHistory)
     setHistoryCounts(freshState.historyCounts)
     setChoreHistoryCounts(freshState.choreHistoryCounts)
     setBattleUserIdsThisRound(freshState.battleUserIdsThisRound)
@@ -431,6 +438,7 @@ function App() {
       fromUserId,
       toUserId,
       assignments,
+      assignmentHistory,
       historyCounts,
       choreHistoryCounts,
     })
@@ -438,6 +446,7 @@ function App() {
     if (!result) return
 
     setAssignments(result.assignments)
+    setAssignmentHistory(result.assignmentHistory)
     setHistoryCounts(result.historyCounts)
     setChoreHistoryCounts(result.choreHistoryCounts)
 

@@ -2,6 +2,7 @@ import type {
   Assignment,
   Chore,
   ChoreHistoryStats,
+  DatedAssignment,
   FairnessDistributionEntry,
   HistoryStats,
   PersistedState,
@@ -14,12 +15,15 @@ export const STORAGE_KEY = 'wheel-of-unfortune-state'
 export const DEFAULT_RESULT_SOUND_PREFERENCE: ResultSoundPreference = 'fruit-machine'
 
 const MAX_ASSIGNMENT_CANDIDATES = 5000
+const DAY_MS = 24 * 60 * 60 * 1000
+const ASSIGNMENT_HISTORY_WINDOW_MS = 30 * DAY_MS
 
 export function createDefaultState(): PersistedState {
   return {
     users: [],
     chores: [],
     assignments: [],
+    assignmentHistory: [],
     historyCounts: {},
     choreHistoryCounts: {},
     battleUserIdsThisRound: [],
@@ -57,6 +61,7 @@ export function getStoredState(): PersistedState {
           }))
       : fallback.chores
     const assignments = sanitizeAssignments(parsed.assignments, users, chores)
+    const assignmentHistory = readAssignmentHistory(parsed.assignmentHistory, users)
     const battleUserIdsThisRound = Array.isArray(parsed.battleUserIdsThisRound)
       ? parsed.battleUserIdsThisRound.filter((userId): userId is string => (
         typeof userId === 'string' && users.some((user) => user.id === userId)
@@ -87,7 +92,10 @@ export function getStoredState(): PersistedState {
       ? parsed.resultSoundPreference
       : fallback.resultSoundPreference
 
-    return { users, chores, assignments, historyCounts, choreHistoryCounts, battleUserIdsThisRound, resultSoundPreference }
+    return {
+      users, chores, assignments, assignmentHistory, historyCounts, choreHistoryCounts,
+      battleUserIdsThisRound, resultSoundPreference,
+    }
   } catch {
     return fallback
   }
@@ -128,6 +136,39 @@ export function sanitizeAssignments(assignments: unknown, users: User[], chores:
   })
 }
 
+function readAssignmentHistory(history: unknown, users: User[]): DatedAssignment[] {
+  if (!Array.isArray(history)) {
+    return []
+  }
+
+  const userIds = new Set(users.map((user) => user.id))
+  const cutoff = Date.now() - ASSIGNMENT_HISTORY_WINDOW_MS
+
+  return history.filter((entry): entry is DatedAssignment => (
+    typeof entry?.userId === 'string'
+    && userIds.has(entry.userId)
+    && typeof entry.choreId === 'string'
+    && Number.isFinite(entry.assignedAt)
+    && entry.assignedAt >= cutoff
+  ))
+}
+
+export function recordAssignment(
+  history: DatedAssignment[],
+  assignment: DatedAssignment,
+  previousOwner?: Assignment,
+): DatedAssignment[] {
+  const cutoff = assignment.assignedAt - ASSIGNMENT_HISTORY_WINDOW_MS
+  const retained = history.filter((entry) => (
+    entry.assignedAt >= cutoff
+    && !(entry.choreId === previousOwner?.choreId
+      && entry.userId === previousOwner.userId
+      && entry.assignedAt === previousOwner.assignedAt)
+  ))
+
+  return [...retained, assignment]
+}
+
 export type HistoryWager = {
   userId: string
   choreId: string
@@ -147,6 +188,7 @@ export function transferAssignmentOwner({
   fromUserId,
   toUserId,
   assignments,
+  assignmentHistory,
   historyCounts,
   choreHistoryCounts,
 }: {
@@ -154,10 +196,12 @@ export function transferAssignmentOwner({
   fromUserId: string
   toUserId: string
   assignments: Assignment[]
+  assignmentHistory: DatedAssignment[]
   historyCounts: HistoryStats
   choreHistoryCounts: ChoreHistoryStats
-}): {
+}, now = Date.now()): {
   assignments: Assignment[]
+  assignmentHistory: DatedAssignment[]
   historyCounts: HistoryStats
   choreHistoryCounts: ChoreHistoryStats
 } | null {
@@ -171,10 +215,13 @@ export function transferAssignmentOwner({
     return null
   }
 
+  const updatedAssignment: DatedAssignment = { choreId, userId: toUserId, assignedAt: now }
+
   return {
     assignments: assignments.map((assignment) =>
-      assignment.choreId === choreId ? { ...assignment, userId: toUserId } : assignment,
+      assignment === currentAssignment ? updatedAssignment : assignment,
     ),
+    assignmentHistory: recordAssignment(assignmentHistory, updatedAssignment, currentAssignment),
     historyCounts: {
       ...historyCounts,
       [fromUserId]: Math.max((historyCounts[fromUserId] ?? 0) - 1, 0),
@@ -288,10 +335,10 @@ export function chooseFairestUser(
 export function chooseFairestAssignments(
   chores: Chore[],
   users: User[],
-  counts: HistoryStats,
-  choreHistoryCounts: ChoreHistoryStats,
+  assignmentHistory: DatedAssignment[],
   existingRoundAssignments: Assignment[] = [],
   roundChores: Chore[] = chores,
+  now = Date.now(),
 ): Assignment[] {
   if (chores.length === 0) {
     return []
@@ -301,34 +348,57 @@ export function chooseFairestAssignments(
     throw new Error('Cannot choose from an empty user list')
   }
 
-  const candidates = buildAssignmentCandidates(
-    chores,
-    users,
-    counts,
-    choreHistoryCounts,
-    existingRoundAssignments,
-    roundChores,
-    true,
-  )
+  const workload = getAssignmentWorkload(assignmentHistory, now)
+  const candidates = buildAssignmentCandidates(chores, users, workload, existingRoundAssignments, roundChores, true)
   const viableCandidates = candidates.length > 0
     ? candidates
-    : buildAssignmentCandidates(chores, users, counts, choreHistoryCounts, existingRoundAssignments, roundChores, false)
+    : buildAssignmentCandidates(chores, users, workload, existingRoundAssignments, roundChores, false)
 
   const scoredCandidates = viableCandidates
-    .map((assignments) => ({ assignments, score: scoreAssignments(assignments, users, counts, choreHistoryCounts) }))
-    .sort((left, right) => left.score - right.score)
-  const bestScore = scoredCandidates[0]?.score ?? 0
-  const bestCandidates = scoredCandidates.filter((candidate) => candidate.score === bestScore)
+    .map((assignments) => ({ assignments, score: scoreAssignments(assignments, users, workload) }))
+    .sort((left, right) => compareAssignmentScores(left.score, right.score))
+  const bestScore = scoredCandidates[0]?.score
+  if (!bestScore) return []
+
+  const bestCandidates = scoredCandidates.filter(({ score }) => compareAssignmentScores(score, bestScore) === 0)
   const chosenIndex = Math.floor(Math.random() * bestCandidates.length)
 
-  return bestCandidates[chosenIndex]?.assignments ?? []
+  return bestCandidates[chosenIndex].assignments
+}
+
+type AssignmentWorkload = {
+  recent: Map<string, number>
+  monthly: Map<string, number>
+  byChore: Map<string, Map<string, number>>
+}
+
+function getAssignmentWorkload(history: DatedAssignment[], now: number): AssignmentWorkload {
+  const recent = new Map<string, number>()
+  const monthly = new Map<string, number>()
+  const byChore = new Map<string, Map<string, number>>()
+
+  for (const { userId, choreId, assignedAt } of history) {
+    const age = now - assignedAt
+    if (age < 0 || age > ASSIGNMENT_HISTORY_WINDOW_MS) continue
+
+    monthly.set(userId, (monthly.get(userId) ?? 0) + 1)
+    const choreCounts = byChore.get(choreId) ?? new Map<string, number>()
+    choreCounts.set(userId, (choreCounts.get(userId) ?? 0) + 1)
+    byChore.set(choreId, choreCounts)
+
+    if (age <= 7 * DAY_MS) {
+      const weight = age <= 2 * DAY_MS ? 2 : 1
+      recent.set(userId, (recent.get(userId) ?? 0) + weight)
+    }
+  }
+
+  return { recent, monthly, byChore }
 }
 
 function buildAssignmentCandidates(
   chores: Chore[],
   users: User[],
-  counts: HistoryStats,
-  choreHistoryCounts: ChoreHistoryStats,
+  workload: AssignmentWorkload,
   existingRoundAssignments: Assignment[],
   roundChores: Chore[],
   enforceEvenDistribution: boolean,
@@ -352,6 +422,7 @@ function buildAssignmentCandidates(
   const targetPerUser = Math.floor(totalRoundAssignments / users.length)
   const usersWithExtraAssignment = totalRoundAssignments % users.length
   const maxAssignmentsPerUser = targetPerUser + (usersWithExtraAssignment > 0 ? 1 : 0)
+  const tieBreakers = new Map(users.map((user) => [user.id, Math.random()]))
 
   function visit(choreIndex: number) {
     if (choreIndex === chores.length) {
@@ -368,16 +439,13 @@ function buildAssignmentCandidates(
       return
     }
 
-    const sortedUsers = [...users].sort((left, right) => {
-      const leftChoreCount = choreHistoryCounts[chores[choreIndex].id]?.[left.id] ?? 0
-      const rightChoreCount = choreHistoryCounts[chores[choreIndex].id]?.[right.id] ?? 0
-      const leftAssignmentCount = assignmentCounts.get(left.id) ?? 0
-      const rightAssignmentCount = assignmentCounts.get(right.id) ?? 0
-      const leftProjectedCount = (counts[left.id] ?? 0) + leftAssignmentCount
-      const rightProjectedCount = (counts[right.id] ?? 0) + rightAssignmentCount
-
-      return leftChoreCount - rightChoreCount || leftProjectedCount - rightProjectedCount || Math.random() - 0.5
-    })
+    const choreCounts = workload.byChore.get(chores[choreIndex].id)
+    const sortedUsers = [...users].sort((left, right) => (
+      (workload.recent.get(left.id) ?? 0) - (workload.recent.get(right.id) ?? 0)
+      || (choreCounts?.get(left.id) ?? 0) - (choreCounts?.get(right.id) ?? 0)
+      || (workload.monthly.get(left.id) ?? 0) - (workload.monthly.get(right.id) ?? 0)
+      || (tieBreakers.get(left.id) ?? 0) - (tieBreakers.get(right.id) ?? 0)
+    ))
 
     for (const user of sortedUsers) {
       if (candidates.length >= MAX_ASSIGNMENT_CANDIDATES) {
@@ -406,18 +474,20 @@ function buildAssignmentCandidates(
 function scoreAssignments(
   assignments: Assignment[],
   users: User[],
-  counts: HistoryStats,
-  choreHistoryCounts: ChoreHistoryStats,
+  workload: AssignmentWorkload,
 ) {
-  const projectedCounts = { ...counts }
+  const projectedCounts = new Map(workload.monthly)
+  let recentPenalty = 0
   let choreSpecificPenalty = 0
 
   for (const assignment of assignments) {
-    projectedCounts[assignment.userId] = (projectedCounts[assignment.userId] ?? 0) + 1
-    choreSpecificPenalty += choreHistoryCounts[assignment.choreId]?.[assignment.userId] ?? 0
+    const { userId, choreId } = assignment
+    projectedCounts.set(userId, (projectedCounts.get(userId) ?? 0) + 1)
+    recentPenalty += workload.recent.get(userId) ?? 0
+    choreSpecificPenalty += workload.byChore.get(choreId)?.get(userId) ?? 0
   }
 
-  const userCounts = users.map((user) => projectedCounts[user.id] ?? 0)
+  const userCounts = users.map((user) => projectedCounts.get(user.id) ?? 0)
   const lowestOverallCount = Math.min(...userCounts)
   const highestOverallCount = Math.max(...userCounts)
   const overallSpreadPenalty = (highestOverallCount - lowestOverallCount) * users.length
@@ -425,7 +495,13 @@ function scoreAssignments(
     return sum + Math.abs(count - lowestOverallCount)
   }, 0)
 
-  return overallSpreadPenalty + distanceFromEvenPenalty + choreSpecificPenalty * 2
+  return { recentPenalty, choreSpecificPenalty, monthlyPenalty: overallSpreadPenalty + distanceFromEvenPenalty }
+}
+
+function compareAssignmentScores(left: ReturnType<typeof scoreAssignments>, right: ReturnType<typeof scoreAssignments>) {
+  return left.recentPenalty - right.recentPenalty
+    || left.choreSpecificPenalty - right.choreSpecificPenalty
+    || left.monthlyPenalty - right.monthlyPenalty
 }
 
 export function getFairnessDistribution(
