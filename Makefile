@@ -14,4 +14,4 @@ cert:
 		-addext 'subjectAltName=DNS:host.containers.internal,DNS:localhost,IP:127.0.0.1,IP:::1'
 
 run:
-	@podman run -it --rm -p 5173:5173 -v ./:/app localhost/${NAMESPACE}:latest
+	@podman run -it --rm -p 5173:5173 -v ./:/app:Z localhost/${NAMESPACE}:latest

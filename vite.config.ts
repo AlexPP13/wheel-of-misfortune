@@ -23,13 +23,13 @@ export default defineConfig(({ command }) => ({
   base: getGithubPagesBase(),
   plugins: [react(), tailwindcss()],
   server: {
-    allowedHosts: ['host.containers.internal'],
+    allowedHosts: ['host.containers.internal', 'localhost'],
     https:
       command === 'serve'
         ? {
-            cert: readFileSync(`${certificateDirectory}dev-cert.pem`),
-            key: readFileSync(`${certificateDirectory}dev-key.pem`),
-          }
+          cert: readFileSync(`${certificateDirectory}dev-cert.pem`),
+          key: readFileSync(`${certificateDirectory}dev-key.pem`),
+        }
         : undefined,
   },
   test: {
