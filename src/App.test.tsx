@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -18,6 +18,34 @@ function storePopulatedState() {
     }),
   )
 }
+
+describe('App round roster', () => {
+  afterEach(() => {
+    localStorage.clear()
+  })
+
+  it('moves a user between the lists and restores the selection after reload', async () => {
+    storePopulatedState()
+    const { unmount } = render(<App />)
+    const available = within(screen.getByRole('region', { name: 'Available users' }))
+    const selected = within(screen.getByRole('region', { name: 'Selected for the round' }))
+
+    await userEvent.click(selected.getByRole('button', { name: 'Move to available: Ada' }))
+
+    const selectAda = available.getByRole('button', { name: 'Select for round: Ada' })
+    expect(selectAda).toHaveFocus()
+    expect(selected.queryByText('Ada')).not.toBeInTheDocument()
+    expect(getStoredState().users[0].disabled).toBe(true)
+
+    await userEvent.keyboard('{Enter}')
+
+    expect(selected.getByRole('button', { name: 'Move to available: Ada' })).toHaveFocus()
+    expect(available.queryByText('Ada')).not.toBeInTheDocument()
+    unmount()
+    render(<App />)
+    expect(within(screen.getByRole('region', { name: 'Selected for the round' })).getByText('Ada')).toBeInTheDocument()
+  })
+})
 
 describe('App complete reset confirmation', () => {
   afterEach(() => {

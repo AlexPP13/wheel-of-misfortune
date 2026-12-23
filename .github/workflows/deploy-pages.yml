@@ -32,7 +32,9 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Build
-        run: bun run build
+        run: |
+          build_date="$(date -u +%Y%m%d)"
+          VITE_BUILD_DATE="$build_date" bun run build
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3

@@ -1,3 +1,6 @@
+// “Single Dog Bark” by kwahmah_02 (CC0): https://freesound.org/s/277058/
+import barkUrl from '../assets/konami-dog-bark.mp3?no-inline'
+
 export type ResultSound =
   | 'fruit-machine'
   | 'jackpot-fanfare'
@@ -7,6 +10,12 @@ export type ResultSound =
 const SLOT_TICK_START_DELAY_MS = 85
 const SLOT_TICK_DELAY_INCREMENT_MS = 16
 const SLOT_TICK_COUNT = 12
+
+const barkSequence = [
+  { offset: 0, rate: 1, volume: 2 },
+  { offset: 0.43, rate: 1.06, volume: 1.8 },
+  { offset: 0.96, rate: 0.97, volume: 1.6 },
+]
 
 function createNoiseBuffer(context: AudioContext, duration = 0.08) {
   const length = Math.max(1, Math.floor(context.sampleRate * duration))
@@ -20,43 +29,12 @@ function createNoiseBuffer(context: AudioContext, duration = 0.08) {
   return buffer
 }
 
-function createBarkExcitation(context: AudioContext, duration: number, pitchScale: number) {
-  const buffer = createNoiseBuffer(context, duration)
-  const samples = buffer.getChannelData(0)
-  let phase = 0
-  let pulsePitch = 1
-  let pulseStrength = 1
-
-  for (let index = 0; index < samples.length; index += 1) {
-    const progress = index / samples.length
-    // The pitch jumps as the bark opens, then drops into the release.
-    const pitch = progress < 0.16
-      ? 210 + 130 * (progress / 0.16)
-      : 340 - 185 * ((progress - 0.16) / 0.84) ** 0.65
-    phase += (pitch * pitchScale * pulsePitch) / buffer.sampleRate
-    if (phase >= 1) {
-      phase -= 1
-      pulsePitch = 0.88 + Math.random() * 0.24
-      pulseStrength = 0.56 + Math.random() * 0.44
-    }
-
-    // One rounded puff of air per cycle, with a much quicker throat closure.
-    const pulse = phase < 0.31
-      ? Math.sin((phase / 0.31) * Math.PI / 2)
-      : Math.max(0, 1 - (phase - 0.31) / 0.12)
-    const breath = 0.16 + 0.58 * Math.max(0, 1 - progress / 0.18)
-    const voicing = Math.min(1, progress * 12, (1 - progress) * 5)
-    samples[index] = pulse * pulseStrength * voicing + samples[index] * breath
-  }
-
-  return buffer
-}
-
 export class CarnivalAudio {
   private context: AudioContext | null = null
   private masterGain: GainNode | null = null
   private tickTimeout: number | null = null
   private disposed = false
+  private barkBuffer: Promise<AudioBuffer> | null = null
   private activeOscillators = new Set<OscillatorNode>()
   private activeBufferSources = new Set<AudioBufferSourceNode>()
 
@@ -115,17 +93,45 @@ export class CarnivalAudio {
 
   async playBark() {
     const context = this.ensureContext()
-    if (!context) return
+    const masterGain = this.masterGain
+    if (!context || !masterGain) return
 
     if (context.state === 'suspended') {
       await context.resume()
     }
 
-    if (context.state !== 'running') return
+    this.barkBuffer ??= fetch(barkUrl)
+      .then((response) => {
+        if (!response.ok) throw new Error(`Could not load dog bark (${response.status})`)
+        return response.arrayBuffer()
+      })
+      .then((bytes) => context.decodeAudioData(bytes))
+      .catch((error: unknown) => {
+        this.barkBuffer = null
+        throw error
+      })
+    const buffer = await this.barkBuffer
 
-    const startTime = context.currentTime + 0.02
-    this.playBarkYap(startTime, 0.17, 1, 0.68)
-    this.playBarkYap(startTime + 0.26, 0.21, 0.87, 0.54)
+    if (this.disposed || context.state !== 'running') return
+
+    const startTime = context.currentTime
+    for (const { offset, rate, volume } of barkSequence) {
+      const source = context.createBufferSource()
+      const level = context.createGain()
+      source.buffer = buffer
+      source.playbackRate.value = rate
+      level.gain.value = volume
+      source.connect(level)
+      level.connect(masterGain)
+      source.onended = () => {
+        this.activeBufferSources.delete(source)
+        source.disconnect()
+        level.disconnect()
+      }
+
+      this.activeBufferSources.add(source)
+      source.start(startTime + offset)
+    }
   }
 
   async dispose() {
@@ -225,61 +231,6 @@ export class CarnivalAudio {
     source.stop(startTime + 0.04)
     click.start(startTime)
     click.stop(startTime + 0.05)
-  }
-
-  private playBarkYap(startTime: number, duration: number, pitchScale: number, volume: number) {
-    const context = this.context
-    const masterGain = this.masterGain
-    if (!context || !masterGain) return
-
-    const endTime = startTime + duration
-    const source = context.createBufferSource()
-    source.buffer = createBarkExcitation(context, duration, pitchScale)
-
-    const highpass = context.createBiquadFilter()
-    highpass.type = 'highpass'
-    highpass.frequency.value = 140
-
-    // Moving formants color the breath and voicing together as the mouth closes.
-    const throat = context.createBiquadFilter()
-    throat.type = 'peaking'
-    throat.Q.value = 1.4
-    throat.gain.value = 9
-    throat.frequency.setValueAtTime(620, startTime)
-    throat.frequency.exponentialRampToValueAtTime(435, endTime)
-
-    const mouth = context.createBiquadFilter()
-    mouth.type = 'peaking'
-    mouth.Q.value = 1.8
-    mouth.gain.value = 6
-    mouth.frequency.setValueAtTime(1580, startTime)
-    mouth.frequency.exponentialRampToValueAtTime(1080, endTime)
-
-    const lowpass = context.createBiquadFilter()
-    lowpass.type = 'lowpass'
-    lowpass.frequency.setValueAtTime(3400, startTime)
-    lowpass.frequency.exponentialRampToValueAtTime(1900, endTime)
-
-    const envelope = context.createGain()
-    envelope.gain.setValueAtTime(0.0001, startTime)
-    envelope.gain.exponentialRampToValueAtTime(volume, startTime + 0.012)
-    envelope.gain.exponentialRampToValueAtTime(volume * 0.55, startTime + 0.055)
-    envelope.gain.exponentialRampToValueAtTime(volume * 0.24, startTime + duration * 0.78)
-    envelope.gain.exponentialRampToValueAtTime(0.0001, endTime)
-
-    source.connect(highpass)
-    highpass.connect(throat)
-    throat.connect(mouth)
-    mouth.connect(lowpass)
-    lowpass.connect(envelope)
-    envelope.connect(masterGain)
-    source.onended = () => {
-      this.activeBufferSources.delete(source)
-      envelope.disconnect()
-    }
-
-    this.activeBufferSources.add(source)
-    source.start(startTime)
   }
 
   private playResultSound(sound: ResultSound, startTime: number) {

@@ -1,5 +1,4 @@
-import { AnimatePresence, motion } from 'framer-motion'
-import type { FormEvent } from 'react'
+import { useId, useRef, type FormEvent } from 'react'
 
 type EditableItem = {
   id: string
@@ -43,6 +42,28 @@ function EditableListPanel({
   value,
 }: EditableListPanelProps) {
   const labelClass = tone === 'orange' ? 'text-amber-800/70' : 'text-stone-700/75'
+  const headingId = useId()
+  const movedUserId = useRef<string | null>(null)
+  const groups = [
+    {
+      id: 'available',
+      title: 'Available users',
+      items: items.filter((item) => item.disabled),
+      emptyMessage: 'No users waiting to join the round.',
+      headingClass: 'border-[#8f6a3a]/55',
+      action: 'Select for round',
+      actionClass: 'dramatic-button-emerald',
+    },
+    {
+      id: 'selected',
+      title: 'Selected for the round',
+      items: items.filter((item) => !item.disabled),
+      emptyMessage: 'Select an available user to add them to the round.',
+      headingClass: 'border-[#727436]',
+      action: 'Move to available',
+      actionClass: 'dramatic-button-muted',
+    },
+  ]
 
   return (
     <div className="glass-panel p-6">
@@ -68,46 +89,65 @@ function EditableListPanel({
         </button>
       </form>
 
-      <div className="space-y-3">
-        <AnimatePresence>
-          {items.map((item) => (
-            <motion.div
-              key={item.id}
-              className={['list-card', item.highlighted ? 'list-card-active' : '', item.disabled ? 'list-card-disabled' : '']
-                .filter(Boolean)
-                .join(' ')}
-              layout
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -12 }}
-            >
-              <div>
-                <strong className="text-stone-900">{item.name}</strong>
-                <span className="mt-1 block text-sm text-stone-700/80">{item.meta}</span>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {onToggleDisabled ? (
-                  <button
-                    type="button"
-                    className="dramatic-button dramatic-button-muted dramatic-button-small"
-                    onClick={() => onToggleDisabled(item.id)}
-                    disabled={disabled}
+      <div className="grid gap-6 md:grid-cols-2">
+        {groups.map((group) => (
+          <section key={group.id} aria-labelledby={`${headingId}-${group.id}`} className="min-w-0">
+            <div className={`mb-3 flex items-center justify-between gap-3 border-b-2 pb-2 ${group.headingClass}`}>
+              <h3 id={`${headingId}-${group.id}`} className="text-lg font-bold text-stone-900">
+                {group.title}
+              </h3>
+              <span className="count-pill">{group.items.length}</span>
+            </div>
+            {group.items.length === 0 ? (
+              <p className="px-1 py-3 text-sm text-stone-700">{group.emptyMessage}</p>
+            ) : (
+              <ul className="space-y-3">
+                {group.items.map((item) => (
+                  <li
+                    key={item.id}
+                    className={`list-card sm:flex-wrap ${item.highlighted ? 'list-card-active' : ''}`}
                   >
-                    {item.disabled ? 'Enable' : 'Disable'}
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  className="dramatic-button dramatic-button-danger dramatic-button-small"
-                  onClick={() => onRemove(item.id)}
-                  disabled={disabled}
-                >
-                  Remove
-                </button>
-              </div>
-            </motion.div>
-          ))}
-        </AnimatePresence>
+                    <div className="min-w-0 wrap-anywhere">
+                      <strong className="text-stone-900">{item.name}</strong>
+                      <span className="mt-1 block text-sm text-stone-700/80">{item.meta}</span>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {onToggleDisabled ? (
+                        <button
+                          ref={(button) => {
+                            if (button && movedUserId.current === item.id) {
+                              movedUserId.current = null
+                              button.focus()
+                            }
+                          }}
+                          type="button"
+                          className={`dramatic-button dramatic-button-small ${group.actionClass}`}
+                          aria-label={`${group.action}: ${item.name}`}
+                          onClick={() => {
+                            movedUserId.current = item.id
+                            onToggleDisabled(item.id)
+                          }}
+                          disabled={disabled}
+                        >
+                          {group.action}
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        className="dramatic-button dramatic-button-danger dramatic-button-small"
+                        aria-label={`Remove ${item.name} from roster`}
+                        onClick={() => onRemove(item.id)}
+                        disabled={disabled}
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        ))}
       </div>
     </div>
   )

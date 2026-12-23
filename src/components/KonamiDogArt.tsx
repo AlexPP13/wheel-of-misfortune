@@ -43,7 +43,6 @@ const dogHats = Object.values(hats)
 function KonamiDogArt({ costumeIndex }: { costumeIndex: number }) {
   return (
     <svg viewBox="0 -4 180 132" focusable="false">
-      <ellipse cx="89" cy="121" rx="66" ry="5" fill="#24120f" opacity=".27" />
       <g stroke="#38231f" strokeWidth="2.7" strokeLinejoin="round" strokeLinecap="round">
         <path
           className="konami-dog-tail"

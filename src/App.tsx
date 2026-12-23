@@ -291,7 +291,7 @@ function App() {
       setMessage(
         users.length === 0
           ? 'No contestants. Add at least one mortal before the spectacle begins.'
-          : 'All users are disabled for this round. Enable at least one to spin the wheel.',
+          : 'No users are selected for this round. Select at least one to spin the wheel.',
       )
       return
     }
@@ -553,9 +553,7 @@ function App() {
   const userItems = users.map((user) => ({
     id: user.id,
     name: user.name,
-    meta: user.disabled
-      ? `${historyCounts[user.id] ?? 0} total chores across all spins · disabled for this round`
-      : `${historyCounts[user.id] ?? 0} total chores across all spins`,
+    meta: `${historyCounts[user.id] ?? 0} total chores across all spins`,
     disabled: user.disabled,
     highlighted: activeUserId === user.id,
   }))
@@ -694,7 +692,7 @@ function App() {
             users.length === 0
               ? 'Add users to load the reel'
               : enabledUsers.length === 0
-                ? 'All users are disabled for this round'
+                ? 'No users selected for this round'
                 : 'Ready for chaos'
           }
           isSpinning={isSpinning}

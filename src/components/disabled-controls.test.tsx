@@ -7,7 +7,7 @@ import EditableListPanel from './EditableListPanel'
 import NavigationTabs, { type NavigationView } from './NavigationTabs'
 
 describe('EditableListPanel disabled controls', () => {
-  it('disables input, submit, remove, and enable/disable buttons', () => {
+  it('disables input, submit, remove, and round selection buttons', () => {
     render(
       <EditableListPanel
         buttonLabel="Add"
@@ -28,8 +28,8 @@ describe('EditableListPanel disabled controls', () => {
 
     expect(screen.getByLabelText('User name')).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Add' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Remove' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Enable' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Remove Ada from roster' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Select for round: Ada' })).toBeDisabled()
   })
 })
 

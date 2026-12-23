@@ -2,6 +2,8 @@ import type { ReactNode } from 'react'
 import { version } from '../../package.json'
 import KonamiDog from './KonamiDog'
 
+const buildLabel = import.meta.env.VITE_BUILD_DATE ?? `Version ${version}`
+
 type AppShellProps = {
   children: ReactNode
   onKonamiCode: () => void
@@ -18,7 +20,7 @@ function AppShell({ children, onKonamiCode }: AppShellProps) {
       </div>
       {children}
       <footer className="mt-auto pt-4 text-right text-xs text-amber-100/85 tabular-nums">
-        Version {version}
+        {buildLabel}
       </footer>
       <KonamiDog onActivate={onKonamiCode} />
     </main>
