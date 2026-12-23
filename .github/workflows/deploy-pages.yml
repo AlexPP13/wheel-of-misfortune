@@ -37,7 +37,7 @@ jobs:
           VITE_BUILD_DATE="$build_date" bun run build
 
       - name: Upload artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: ./dist
 
